@@ -1,0 +1,42 @@
+# 一次性：抓臺北市號誌時制計畫等開放資料（data.gov.tw 145720、121233）
+name: fetch-signal
+on:
+  push:
+    paths: ['.github/workflows/signal.yml']
+permissions:
+  contents: write
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+      - name: Fetch metadata and files
+        continue-on-error: true
+        run: |
+          mkdir -p signal
+          for id in 145720 121233 146015; do
+            curl -sSL -m 60 "https://data.gov.tw/api/v2/rest/dataset/$id" -o signal/meta_$id.json || true
+            python3 - "$id" <<'PY' || true
+          import json, sys, subprocess, re
+          i = sys.argv[1]
+          try: m = json.load(open(f"signal/meta_{i}.json"))
+          except Exception as e: print("meta fail", e); sys.exit()
+          txt = json.dumps(m, ensure_ascii=False)
+          urls = sorted(set(re.findall(r'https?://[^"\\s]+', txt)))
+          open(f"signal/urls_{i}.txt", "w").write("\n".join(urls))
+          for n, u in enumerate(u for u in urls if any(k in u for k in ["data.taipei", "download", "api", ".csv", ".json", ".zip", ".xml"])):
+              out = f"signal/file_{i}_{n}"
+              subprocess.run(["curl", "-sSL", "-m", "120", "-o", out, u])
+              print(i, u, subprocess.run(["wc", "-c", out], capture_output=True, text=True).stdout)
+          PY
+          done
+          ls -la signal
+      - name: Commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add signal || true
+          git commit -m "Fetch Taipei signal timing open data (metadata and files)" || exit 0
+          for i in 1 2 3 4 5; do git pull --rebase origin main && git push origin HEAD:main && break || (git rebase --abort 2>/dev/null; sleep 5); done
