@@ -1,2 +1,0 @@
-https://data.taipei/api/data
-https://tcgbu
