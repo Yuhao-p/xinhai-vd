@@ -1,4 +1,4 @@
-# 一次性：抓臺北市號誌時制計畫等開放資料（data.gov.tw 145720、121233）
+# 一次性：抓臺北市路口號誌時制計畫（data.gov.tw 145720）與行人專用時相路口（121233），只留辛亥路相關路口
 name: fetch-signal
 on:
   push:
@@ -12,31 +12,43 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: main
-      - name: Fetch metadata and files
+      - name: Download and filter
         continue-on-error: true
         run: |
-          mkdir -p signal
-          for id in 145720 121233 146015; do
-            curl -sSL -m 60 "https://data.gov.tw/api/v2/rest/dataset/$id" -o signal/meta_$id.json || true
-            python3 - "$id" <<'PY' || true
-          import json, sys, subprocess, re
-          i = sys.argv[1]
-          try: m = json.load(open(f"signal/meta_{i}.json"))
-          except Exception as e: print("meta fail", e); sys.exit()
-          txt = json.dumps(m, ensure_ascii=False)
-          urls = sorted(set(re.findall(r'https?://[^"\\s]+', txt)))
-          open(f"signal/urls_{i}.txt", "w").write("\n".join(urls))
-          for n, u in enumerate(u for u in urls if any(k in u for k in ["data.taipei", "download", "api", ".csv", ".json", ".zip", ".xml"])):
-              out = f"signal/file_{i}_{n}"
-              subprocess.run(["curl", "-sSL", "-m", "120", "-o", out, u])
-              print(i, u, subprocess.run(["wc", "-c", out], capture_output=True, text=True).stdout)
+          mkdir -p signal /tmp/raw
+          curl -sSL -m 300 https://tcgbusfs.blob.core.windows.net/dotapp/timing_plan_table.json -o /tmp/raw/timing_plan_table.json || true
+          curl -sSL -m 300 https://tcgbusfs.blob.core.windows.net/dotapp/timing_plan.json -o /tmp/raw/timing_plan.json || true
+          curl -sSL -m 300 "https://data.taipei/api/dataset/0d639f73-cbcc-42c3-aa53-20efac199701/resource/9522d9e8-131e-4890-9379-f17c523238a0/download" -o /tmp/raw/timing.csv || true
+          curl -sSL -m 300 "https://data.taipei/api/dataset/733872cf-f931-4d27-aba7-f01d7c271bdc/resource/637df73c-6c11-49ae-825f-fd27f2d222c1/download" -o signal/ped_only_phase.csv || true
+          ls -la /tmp/raw signal
+          python3 - <<'PY'
+          import json, os
+          kw = ["辛亥", "復興南路", "建國南路", "新生南路三段", "基隆路"]
+          for f in ["timing_plan_table.json", "timing_plan.json"]:
+              p = "/tmp/raw/" + f
+              try: d = json.load(open(p, encoding="utf-8-sig"))
+              except Exception as e: print(f, "parse fail", e, open(p, "rb").read(300)); continue
+              rows = d if isinstance(d, list) else next((v for v in d.values() if isinstance(v, list)), [])
+              print(f, type(d).__name__, len(rows), rows[:1])
+              keep = [r for r in rows if "辛亥" in json.dumps(r, ensure_ascii=False)]
+              json.dump(keep, open("signal/xinhai_" + f, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+              print("kept", len(keep))
+          p = "/tmp/raw/timing.csv"
+          if os.path.exists(p):
+              b = open(p, "rb").read()
+              for enc in ["utf-8-sig", "big5", "cp950"]:
+                  try: t = b.decode(enc); break
+                  except: pass
+              lines = t.splitlines()
+              out = [lines[0]] + [l for l in lines[1:] if "辛亥" in l]
+              open("signal/xinhai_timing.csv", "w", encoding="utf-8").write("\n".join(out))
+              print("csv", len(lines), "kept", len(out) - 1, lines[:2])
           PY
-          done
           ls -la signal
       - name: Commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add signal || true
-          git commit -m "Fetch Taipei signal timing open data (metadata and files)" || exit 0
+          git commit -m "Taipei signal timing plans for Xinhai Rd intersections (data.gov.tw 145720)" || exit 0
           for i in 1 2 3 4 5; do git pull --rebase origin main && git push origin HEAD:main && break || (git rebase --abort 2>/dev/null; sleep 5); done
